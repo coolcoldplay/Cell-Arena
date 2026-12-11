@@ -140,45 +140,124 @@
     ['branching','侧枝萌生倾向',0,3,.1,'在局部胞体或已有突起上形成新前缘；数量不固定，0 仍保留基础伸展与回缩',''],
     ['networkAdhesion','接触网络稳定性',0,2,.1,'只稳定持续接触的肿瘤对；0 关闭成网黏附，不产生隔空连接','']
   ];
+  const CORE_PARAMS=new Set([
+    'supply','metabolism','escape','chemotaxis',
+    'vesselCount','vesselSupply','vesselDependence','angiogenesis','vesselImmuneRate',
+    'inflammation','stressMutation','progression','normalRepair',
+    'growth','tumorMotility','apoptosis','antigen','tumorMorphology','mutation','tumorCycle',
+    'immuneMotility','kill','recruitment','immuneKillLimit','immuneLearning','primingRate','checkpointStrength','immuneGrowth',
+    'cycleCoupling','temperature','alignment'
+  ]);
+  const PARAM_SCOPE={vesselCount:'restart',antigen:'new-cell',stemFraction:'new-cell',initialImmuneReady:'new-cell',immuneDivisions:'new-cell',vesselRadius:'new-vessel'};
+  const SCOPE_LABELS={restart:'需重开','new-cell':'仅新细胞','new-vessel':'仅新建'};
   const modules={
+    'env-metabolism-sliders':['supply','metabolism','normalSupport','escape'],
+    'env-signal-sliders':['chemotaxis','halfLife'],
+    'vascular-structure-sliders':['vesselCount','vesselSupply','vesselDependence','vesselRadius','vesselMaxDiameter'],
+    'vascular-induction-sliders':['angiogenesis','angiogenicSecretion','angiogenicThreshold','angiogenicHalfLife','angiogenicHypoxia','tumorVesselPenalty'],
+    'vascular-trafficking-sliders':['vesselImmuneRate','vesselImmuneHealth','vesselPassage','tumorIntravasation'],
+    'vascular-maintenance-sliders':['vesselRepair','vesselDivisions','vesselLifespan','vesselInflammation'],
+    'normal-oncogenesis-sliders':['inflammation','stressMutation','progression','normalMutationGain'],
+    'normal-homeostasis-sliders':['normalRepair','normalDivisions','normalMotility','cohesion'],
+    'tumor-core-sliders':['growth','tumorMotility','apoptosis','antigen'],
     'branch-sliders':['branchLength','branchStrength','branching','networkAdhesion'],
-    'vascular-sliders':['angiogenesis','angiogenicSecretion','angiogenicThreshold','angiogenicHalfLife','angiogenicHypoxia','tumorVesselPenalty','vesselCount','vesselRadius','vesselMaxDiameter','vesselSupply','vesselDependence','vesselImmuneRate','vesselImmuneHealth','vesselPassage','vesselRepair','vesselDivisions','vesselLifespan','vesselInflammation','tumorIntravasation'],
-    'environment-sliders':['supply','normalSupport','metabolism','halfLife','chemotaxis','escape','inflammation'],
-    'evolution-sliders':['mutationBias','evolutionMemory'],
-    'normal-sliders':['normalRepair','normalDivisions','normalMotility','cohesion','stressMutation','progression','normalMutationGain'],
-    'tumor-sliders':['tumorMotility','growth','apoptosis','antigen'],
-    'tumor-evolution-sliders':['mutation','mutationSize','tumorMutationGain','antigenStressGain','contactEscape','signalEscape'],
+    'tumor-evolution-sliders':['mutation','mutationSize','tumorMutationGain','mutationBias','evolutionMemory','antigenStressGain','contactEscape','signalEscape'],
     'tumor-cycle-sliders':['tumorCycle','tumorQuiescence','checkpointIntegrity','traitCost'],
     'stem-sliders':['stemFraction','stemSymmetry','stemRenewal','stemCycleSlowdown','stemRepair','stemPlasticity','tumorProgenyLimit'],
-    'resource-sliders':['cycleCoupling','reserveCapacity','replicationStress','dnaRepair'],
-    'immune-sliders':['immuneMotility','immuneSeparation','kill','immuneKillLimit','recruitment'],
+    'immune-patrol-sliders':['immuneMotility','kill','recruitment','immuneKillLimit','immuneSeparation'],
+    'immune-recognition-sliders':['immuneLearning','immuneLearningTime','immuneLearningLimit','initialImmuneReady','primingRate','checkpointStrength'],
+    'immune-cycle-sliders':['immuneGrowth','immuneDivisions','immuneCycle','antigenMemory','il2Secretion','il2HalfLife','exhaustionRate'],
     'immune-regulation-sliders':['damagePolarization','suppressionRecovery','damageDeactivation','suppressiveSecretion','suppressionStrength','immuneRegulationMemory'],
-    'immune-cycle-sliders':['immuneLearning','immuneLearningTime','immuneLearningLimit','initialImmuneReady','primingRate','checkpointStrength','immuneGrowth','immuneDivisions','immuneCycle','antigenMemory','il2Secretion','il2HalfLife','exhaustionRate'],
+    'resource-sliders':['cycleCoupling','reserveCapacity','replicationStress','dnaRepair'],
     'other-sliders':['sectionYield','temperature','alignment','repulsion','noise']
   },moduleFor=Object.fromEntries(Object.entries(modules).flatMap(([id,names])=>names.map(name=>[name,id])));
+  const controlMeta=Object.fromEntries(controls.map(c=>[c[0],{label:c[1],min:c[2],max:c[3],step:c[4],hint:c[5],suffix:c[6]}]));
+  let baselineSettings=null,preserveBaselineNext=false,activeModule='module-environment',paramSearch='',paramFilter='all',paramDensity='full',browsingOpenState=null;
+  function paintSliderFill(range){
+    if(!range)return;
+    const min=Number(range.min)||0,max=Number(range.max)||100,val=Number(range.value);
+    const pct=max>min?Math.max(0,Math.min(100,(val-min)/(max-min)*100)):0;
+    range.style.setProperty('--pct',pct.toFixed(2)+'%');
+  }
+  function isParamModified(name){
+    if(!baselineSettings||!snapshot?.settings)return false;
+    const base=baselineSettings[name],cur=snapshot.settings[name];
+    return Number.isFinite(base)&&Number.isFinite(cur)&&Math.abs(cur-base)>1e-6;
+  }
+  function flashParameterRow(name){
+    const row=document.querySelector(`[data-param="${name}"]`);if(!row)return;
+    row.classList.remove('just-updated');void row.offsetWidth;row.classList.add('just-updated');
+    clearTimeout(row._flashTimer);row._flashTimer=setTimeout(()=>row.classList.remove('just-updated'),900);
+  }
+  function openInlineEditor(name,row){
+    const meta=controlMeta[name],slider=$(name),out=$(name+'-out'),number=$(name+'-number');
+    if(!slider||slider.disabled||mobileQuery.matches)return;
+    if(number){
+      row.classList.add('is-editing');number.value=slider.value;number.focus();number.select();
+      return;
+    }
+    if(row.querySelector('.inline-edit-input'))return;
+    const input=document.createElement('input');input.type='number';input.className='inline-edit-input';
+    input.min=meta.min;input.max=meta.max;input.step=meta.step;input.value=slider.value;
+    input.setAttribute('aria-label',meta.label);
+    row.classList.add('is-editing');out.hidden=true;out.after(input);input.focus();input.select();
+    let done=false;
+    const finish=commit=>{
+      if(done)return;done=true;
+      if(commit){
+        const val=input.valueAsNumber;
+        if(Number.isFinite(val)){
+          const bounded=Math.max(meta.min,Math.min(meta.max,val));
+          slider.value=Number((meta.min+Math.round((bounded-meta.min)/meta.step)*meta.step).toFixed(8));
+          slider.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+      }
+      input.remove();out.hidden=false;row.classList.remove('is-editing');
+    };
+    input.addEventListener('blur',()=>finish(true));
+    input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();finish(true);}else if(e.key==='Escape'){e.preventDefault();finish(false);}});
+  }
   for(let i=0;i<controls.length;i++){
-    const [name,label,min,max,step,hint,suffix]=controls[i],row=document.createElement('div');row.className='slider model-slider'+(suffix==='%'?' percentage-slider':'');row.title=hint;
+    const [name,label,min,max,step,hint,suffix]=controls[i],row=document.createElement('div');
+    const scope=PARAM_SCOPE[name],isCore=CORE_PARAMS.has(name);
+    row.className='slider model-slider'+(suffix==='%'?' percentage-slider':'');
+    row.dataset.param=name;row.dataset.core=isCore?'true':'false';row.dataset.searchZh=(label+' '+hint).toLowerCase();
     const numberEntry=suffix==='%'?'':`<span class="parameter-entry"><input id="${name}-number" type="number" min="${min}" max="${max}" step="${step}" inputmode="${Number.isInteger(step)?'numeric':'decimal'}" aria-labelledby="${name}-label" aria-describedby="${name}-hint"><span>${suffix.trim()}</span></span>`;
-    row.innerHTML=`<span><label id="${name}-label" for="${name}">${label}</label><output id="${name}-out" for="${name}">—</output>${numberEntry}</span><div class="slider-track"><button id="${name}-decrease" class="parameter-step" type="button" aria-label="减小${label}">−</button><input id="${name}" type="range" min="${min}" max="${max}" step="${step}" aria-labelledby="${name}-label" aria-describedby="${name}-hint"><button id="${name}-increase" class="parameter-step" type="button" aria-label="增大${label}">＋</button></div><small id="${name}-hint">${hint}</small>`;
+    const badge=scope?`<em class="param-badge scope-${scope}">${SCOPE_LABELS[scope]}</em>`:'';
+    row.innerHTML=`<div class="slider-head"><span class="slider-title"><label id="${name}-label" for="${name}">${label}</label>${badge}<button type="button" class="param-info" aria-expanded="false" aria-controls="${name}-hint" aria-label="查看${label}说明" title="机制说明">?</button></span><div class="slider-actions"><button type="button" class="param-reset" data-reset-param="${name}" hidden aria-label="恢复${label}默认" title="恢复当前场景默认值">↺</button><output id="${name}-out" class="param-value" for="${name}" tabindex="0" role="button" title="点击直接输入数值">—</output>${numberEntry}</div></div><div class="slider-track"><button id="${name}-decrease" class="parameter-step" type="button" aria-label="减小${label}">−</button><div class="range-wrap"><span class="range-default-tick" aria-hidden="true" hidden></span><input id="${name}" type="range" min="${min}" max="${max}" step="${step}" aria-labelledby="${name}-label" aria-describedby="${name}-hint"></div><button id="${name}-increase" class="parameter-step" type="button" aria-label="增大${label}">＋</button></div><p id="${name}-hint" class="param-hint" hidden>${hint}</p>`;
     $(moduleFor[name]).append(row);
-    $(name).addEventListener('input',e=>{const value=Number(e.target.value);$(name+'-out').textContent=value+suffix;syncParameterInput(name);rpc('set',{name,value}).catch(fail);});
-    for(const [id,direction]of [['decrease',-1],['increase',1]])$(name+'-'+id).addEventListener('click',()=>{$(name).stepUp(direction);$(name).dispatchEvent(new Event('input',{bubbles:true}));});
-    $(name+'-number')?.addEventListener('change',e=>{const value=e.target.valueAsNumber;if(!Number.isFinite(value)){e.target.value=$(name).value;return;}const bounded=Math.max(min,Math.min(max,value));$(name).value=Number((min+Math.round((bounded-min)/step)*step).toFixed(8));e.target.value=$(name).value;$(name).dispatchEvent(new Event('input',{bubbles:true}));});
-    $(name+'-number')?.addEventListener('keydown',e=>{if(e.key==='Enter')e.target.blur();});
-    $(name+'-number')?.addEventListener('focus',e=>requestAnimationFrame(()=>{if(document.activeElement===e.target)e.target.select();}));
+    const slider=$(name),out=$(name+'-out'),infoBtn=row.querySelector('.param-info'),hintEl=$(name+'-hint'),number=$(name+'-number');
+    paintSliderFill(slider);
+    slider.addEventListener('input',e=>{const value=Number(e.target.value);out.textContent=value+suffix;paintSliderFill(slider);syncParameterInput(name);rpc('set',{name,value}).then(()=>syncParameterMeta()).catch(fail);});
+    for(const [id,direction]of [['decrease',-1],['increase',1]])$(name+'-'+id).addEventListener('click',()=>{slider.stepUp(direction);slider.dispatchEvent(new Event('input',{bubbles:true}));});
+    out.addEventListener('click',()=>openInlineEditor(name,row));
+    out.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openInlineEditor(name,row);}});
+    infoBtn.addEventListener('click',()=>{const open=hintEl.hidden;hintEl.hidden=!open;infoBtn.setAttribute('aria-expanded',String(open));infoBtn.classList.toggle('active',open);});
+    number?.addEventListener('change',e=>{const value=e.target.valueAsNumber;if(!Number.isFinite(value)){e.target.value=slider.value;return;}const bounded=Math.max(min,Math.min(max,value));slider.value=Number((min+Math.round((bounded-min)/step)*step).toFixed(8));e.target.value=slider.value;slider.dispatchEvent(new Event('input',{bubbles:true}));if(!mobileQuery.matches)row.classList.remove('is-editing');});
+    number?.addEventListener('keydown',e=>{if(e.key==='Enter'){if(!mobileQuery.matches)row.classList.remove('is-editing');e.target.blur();}else if(e.key==='Escape'){e.target.value=slider.value;if(!mobileQuery.matches)row.classList.remove('is-editing');e.target.blur();}});
+    number?.addEventListener('blur',()=>{if(!mobileQuery.matches)row.classList.remove('is-editing');});
+    number?.addEventListener('focus',e=>requestAnimationFrame(()=>{if(document.activeElement===e.target)e.target.select();}));
+  }
+  for(const sub of document.querySelectorAll('#parameter-groups details.subsection')){
+    const body=sub.querySelector(':scope > .section-body');if(!body)continue;
+    const bar=document.createElement('div');bar.className='subsection-toolbar';bar.hidden=true;
+    bar.innerHTML='<button type="button" class="quiet subsection-reset">复位此小节</button>';
+    body.prepend(bar);
+    bar.querySelector('button').addEventListener('click',()=>{resetParametersInContainer(sub).catch(fail);});
   }
   const normalSupportStatus=document.createElement('p');normalSupportStatus.id='normal-support-status';normalSupportStatus.className='hint';$('normalSupport').closest('.slider').after(normalSupportStatus);
   function syncParameterInput(name){
     const slider=$(name),number=$(name+'-number'),value=Number(slider.value);
     if(number){if(document.activeElement!==number)number.value=slider.value;number.disabled=slider.disabled;}
     $(name+'-decrease').disabled=slider.disabled||value<=Number(slider.min);$(name+'-increase').disabled=slider.disabled||value>=Number(slider.max);
+    paintSliderFill(slider);
   }
   for(const [key,label] of [['environment','环境热图'],['cohesion','细胞凝聚因子'],['danger','损伤因子'],['trail','免疫招募因子'],['il2','IL-2 扩增信号'],['normalDamage','正常细胞损伤信号'],['inhibition','免疫抑制信号']]){
     const row=document.createElement('label');row.className='slider';row.innerHTML=`<span id="opacity-label-${key}">${label}<output id="opacity-${key}-out" for="opacity-${key}"></output></span><input id="opacity-${key}" type="range" min="0" max="100" step="1" value="${(key==='environment'?.35:.45)*100}">`;
     $('opacity-sliders').append(row);
     $('opacity-'+key).addEventListener('input',e=>{const channel=key==='environment'?($('field-view').value==='none'?'adversity':$('field-view').value):key;opacity[channel]=Number(e.target.value)/100;syncOpacity();dirty=true;});
   }
-  function syncOpacity(){for(const key of ['environment','cohesion','danger','trail','il2','normalDamage','inhibition']){const channel=key==='environment'?($('field-view').value==='none'?'adversity':$('field-view').value):key;const value=Math.round(opacity[channel]*100);$('opacity-'+key).value=value;$('opacity-'+key+'-out').textContent=value+'%';}const name=$('field-view').value;$('opacity-label-environment').firstChild.textContent=CellLabDisplay.FIELD_INFO[name]?.label||'环境热图';}
+  function syncOpacity(){for(const key of ['environment','cohesion','danger','trail','il2','normalDamage','inhibition']){const channel=key==='environment'?($('field-view').value==='none'?'adversity':$('field-view').value):key;const value=Math.round(opacity[channel]*100);const el=$('opacity-'+key);el.value=value;$('opacity-'+key+'-out').textContent=value+'%';paintSliderFill(el);}const name=$('field-view').value;$('opacity-label-environment').firstChild.textContent=CellLabDisplay.FIELD_INFO[name]?.label||'环境热图';}
   syncOpacity();
   const blob=new Blob([$('worker-source').textContent],{type:'text/javascript'}),workerURL=URL.createObjectURL(blob),worker=new Worker(workerURL);
   let sequence=0,snapshot=null,selected=0,observedBirth=0,tool='move',image=null,dirty=false,toastTimer,lastRevision=-1;
@@ -212,7 +291,7 @@
   $('tumor-trait-view').addEventListener('change',e=>applyColors({...cellColors,tumorTrait:e.target.value,proliferationShading:true}));
   $('proliferation-shading').addEventListener('change',e=>applyColors({...cellColors,proliferationShading:e.target.checked}));syncColors();
   try{const saved=localStorage.getItem('cell-arena-edge-fade-v1');if(saved!==null&&Number.isFinite(Number(saved)))$('body-feather').value=Math.max(0,Math.min(100,Number(saved)));}catch{}
-  function syncAppearance(){ $('body-feather-out').textContent=$('body-feather').value+'%';dirty=true;forceFrame=true; }
+  function syncAppearance(){ $('body-feather-out').textContent=$('body-feather').value+'%';paintSliderFill($('body-feather'));dirty=true;forceFrame=true; }
   $('body-feather').addEventListener('input',()=>{syncAppearance();try{localStorage.setItem('cell-arena-edge-fade-v1',$('body-feather').value);}catch{}});syncAppearance();
   let restartPreferences=CellLabAutoRandom.preferences();try{restartPreferences=CellLabAutoRandom.preferences(JSON.parse(localStorage.getItem('cell-arena-auto-random-v2')),localStorage.getItem('cell-arena-auto-random-v1'));}catch{}
   $('auto-random-enabled').checked=restartPreferences.enabled;$('auto-random-minutes').value=restartPreferences.minutes;
@@ -237,18 +316,164 @@
     return new Promise((resolve,reject)=>{const id=++sequence;const timeout=setTimeout(()=>{pending.delete(id);reject(Error('操作超时：'+command));},60000);pending.set(id,{resolve,reject,timeout});worker.postMessage({id,command,payload});});
   }
   function persistLocks(){try{localStorage.setItem('cell-arena-parameter-locks-v1',JSON.stringify(parameterLocks));}catch{}syncLocks();}
+  function groupLockKeys(section){return [...section.querySelectorAll('[data-parameter-lock]')].map(b=>b.dataset.parameterLock);}
   function syncLocks(){
-    for(const button of document.querySelectorAll('[data-parameter-lock]')){const locked=!!parameterLocks.values[button.dataset.parameterLock];button.setAttribute('aria-pressed',String(locked));button.title=locked?'已锁定：随机开局保持此参数':'未锁定：随机开局允许随机化';button.setAttribute('aria-label',button.title);button.innerHTML='<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="9" width="12" height="9" rx="1"/><path d="'+(locked?'M6 9V6a4 4 0 0 1 8 0v3':'M6 9V6a4 4 0 0 1 8 0')+'"/><path d="M10 12v3"/></svg>';}
+    for(const button of document.querySelectorAll('[data-parameter-lock]')){const locked=!!parameterLocks.values[button.dataset.parameterLock];button.setAttribute('aria-pressed',String(locked));button.title=locked?'已锁定：随机开局保持此参数':'未锁定：随机开局允许随机化';button.setAttribute('aria-label',button.title);button.innerHTML='<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="9" width="12" height="9" rx="1"/><path d="'+(locked?'M6 9V6a4 4 0 0 1 8 0v3':'M6 9V6a4 4 0 0 1 8 0')+'"/><path d="M10 12v3"/></svg>';button.closest('[data-param]')?.classList.toggle('is-locked',locked);}
     const all=parameterLocks.keys.every(k=>parameterLocks.values[k]);$('lock-all-parameters').textContent=all?'全部解锁':'全部锁定';$('lock-all-parameters').setAttribute('aria-pressed',String(all));
+    const lockedCount=document.querySelectorAll('#parameter-groups [data-parameter-lock][aria-pressed="true"]').length;
+    $('locked-count').textContent=lockedCount;
+    for(const btn of document.querySelectorAll('[data-group-lock]')){
+      const section=$(btn.dataset.groupLock),keys=section?groupLockKeys(section):[],allGroup=keys.length>0&&keys.every(k=>parameterLocks.values[k]);
+      btn.textContent=allGroup?'解锁本组':'锁定本组';btn.setAttribute('aria-pressed',String(allGroup));
+    }
+    if(paramFilter==='locked')applyParameterFilters();
   }
   for(const key of parameterLocks.keys){
     const input=$(key==='tumorMorphology'?'tumor-morphology':key);if(!input)continue;
     const button=document.createElement('button');button.type='button';button.className='parameter-lock';button.dataset.parameterLock=key;
-    if(input.matches('input[type=range]'))input.closest('.model-slider').querySelector(':scope>span').append(button);
+    const sliderRow=input.closest('.model-slider');
+    if(input.matches('input[type=range]')&&sliderRow){const actions=sliderRow.querySelector('.slider-actions');if(actions)actions.append(button);else sliderRow.querySelector(':scope>span')?.append(button);}
     else input.after(button);
     button.addEventListener('click',event=>{event.preventDefault();parameterLocks.toggle(key);persistLocks();});
   }
-  $('lock-all-parameters').addEventListener('click',()=>{parameterLocks.all(!parameterLocks.keys.every(k=>parameterLocks.values[k]));persistLocks();});syncLocks();
+  $('lock-all-parameters').addEventListener('click',()=>{parameterLocks.all(!parameterLocks.keys.every(k=>parameterLocks.values[k]));persistLocks();});
+  for(const btn of document.querySelectorAll('[data-group-lock]')){
+    btn.addEventListener('click',()=>{
+      const section=$(btn.dataset.groupLock),keys=section?groupLockKeys(section):[];
+      const allGroup=keys.length>0&&keys.every(k=>parameterLocks.values[k]);
+      for(const k of keys)parameterLocks.values[k]=!allGroup;
+      persistLocks();
+    });
+  }
+  async function resetParameterValue(name){
+    if(!baselineSettings||!(name in baselineSettings))return;
+    const value=baselineSettings[name];
+    if(name==='tumorMorphology'){
+      $('tumor-morphology').value=value;
+      await rpc('set',{name,value:Number(value)});
+      flashParameterRow(name);syncParameterMeta();return;
+    }
+    const slider=$(name),meta=controlMeta[name];if(!slider||!meta)return;
+    slider.value=value;$(name+'-out').textContent=value+meta.suffix;syncParameterInput(name);
+    await rpc('set',{name,value:Number(value)});
+    flashParameterRow(name);syncParameterMeta();
+  }
+  async function resetParametersInContainer(container){
+    const names=[...container.querySelectorAll('[data-param]')].map(el=>el.dataset.param).filter(isParamModified);
+    if(!names.length)return;
+    for(const name of names){
+      const value=baselineSettings[name];
+      if(name==='tumorMorphology')$('tumor-morphology').value=value;
+      else if(controlMeta[name]){$(name).value=value;$(name+'-out').textContent=value+controlMeta[name].suffix;syncParameterInput(name);}
+      await rpc('set',{name,value:Number(value)});
+      flashParameterRow(name);
+    }
+    syncParameterMeta();toast(`已恢复 ${names.length} 项参数默认值`);
+  }
+  $('parameter-groups').addEventListener('click',e=>{
+    const btn=e.target.closest('[data-reset-param]');if(!btn)return;
+    resetParameterValue(btn.dataset.resetParam).catch(fail);
+  });
+  for(const btn of document.querySelectorAll('[data-group-reset]')){
+    btn.addEventListener('click',()=>{const section=$(btn.dataset.groupReset);if(section)resetParametersInContainer(section).catch(fail);});
+  }
+  $('reset-all-modified').addEventListener('click',()=>{resetParametersInContainer($('parameter-groups')).catch(fail);});
+  function syncParameterMeta(){
+    let totalMod=0;
+    for(const [name,meta] of Object.entries(controlMeta)){
+      const row=document.querySelector(`[data-param="${name}"]`);if(!row)continue;
+      const modified=isParamModified(name);if(modified)totalMod++;
+      row.classList.toggle('is-modified',modified);
+      const resetBtn=row.querySelector('.param-reset');if(resetBtn)resetBtn.hidden=!modified;
+      const tick=row.querySelector('.range-default-tick');
+      if(tick&&baselineSettings&&Number.isFinite(baselineSettings[name])&&meta.max>meta.min){
+        const pct=Math.max(0,Math.min(100,(baselineSettings[name]-meta.min)/(meta.max-meta.min)*100));
+        tick.style.left=`calc(7px + (100% - 14px) * ${(pct/100).toFixed(4)})`;tick.hidden=false;
+      }
+    }
+    const morphItem=document.querySelector('[data-param="tumorMorphology"]');
+    if(morphItem){
+      const morphMod=isParamModified('tumorMorphology');if(morphMod)totalMod++;
+      morphItem.classList.toggle('is-modified',morphMod);
+      const morphReset=morphItem.querySelector('.param-reset');if(morphReset)morphReset.hidden=!morphMod;
+    }
+    $('modified-count').textContent=totalMod;
+    $('reset-all-modified').hidden=totalMod===0;
+    for(const section of document.querySelectorAll('#parameter-groups > details.section')){
+      const modCount=[...section.querySelectorAll('[data-param]')].filter(el=>isParamModified(el.dataset.param)).length;
+      const navBtn=document.querySelector(`#parameter-module-nav [data-module="${section.id}"] .domain-mod`);
+      if(navBtn){navBtn.textContent=modCount;navBtn.hidden=modCount===0;}
+      const groupReset=section.querySelector('[data-group-reset]');if(groupReset)groupReset.hidden=modCount===0;
+    }
+    for(const sub of document.querySelectorAll('#parameter-groups details.subsection')){
+      const subMod=[...sub.querySelectorAll('[data-param]')].some(el=>isParamModified(el.dataset.param));
+      const bar=sub.querySelector(':scope > .section-body > .subsection-toolbar');if(bar)bar.hidden=!subMod;
+    }
+    if(paramFilter==='modified')applyParameterFilters();
+  }
+  function applyParameterFilters(){
+    const q=paramSearch.trim().toLowerCase(),filtering=q.length>0||paramFilter!=='all';
+    if(filtering&&!browsingOpenState){
+      browsingOpenState=new Map([...document.querySelectorAll('#parameter-groups details.subsection')].map(d=>[d.id,d.open]));
+    }else if(!filtering&&browsingOpenState){
+      for(const [id,wasOpen] of browsingOpenState){const d=$(id);if(d)d.open=wasOpen;}
+      browsingOpenState=null;
+    }
+    let totalMatches=0;
+    for(const section of document.querySelectorAll('#parameter-groups > details.section')){
+      let sectionMatches=0;
+      for(const sub of section.querySelectorAll('details.subsection')){
+        let subMatches=0;
+        for(const item of sub.querySelectorAll('[data-param]')){
+          const name=item.dataset.param,inCore=item.dataset.core==='true',locked=!!parameterLocks.values[name],modified=isParamModified(name);
+          const text=(item.dataset.searchZh||'')+' '+item.textContent.toLowerCase();
+          const matchSearch=!q||text.includes(q);
+          const matchFilter=paramFilter==='all'||(paramFilter==='modified'&&modified)||(paramFilter==='locked'&&locked);
+          const matchDensity=filtering||paramDensity==='full'||inCore;
+          const visible=matchSearch&&matchFilter&&matchDensity;
+          item.hidden=!visible;
+          const branchHidden=item.parentElement?.id==='branch-sliders'&&item.parentElement.hidden;
+          if(visible&&!branchHidden)subMatches++;
+        }
+        sub.hidden=subMatches===0;
+        if(subMatches>0){
+          if(filtering||(paramDensity==='core'))sub.open=true;
+          sectionMatches+=subMatches;
+        }
+      }
+      if(filtering){
+        section.hidden=sectionMatches===0;section.open=true;
+      }else{
+        section.hidden=section.id!==activeModule;section.open=true;
+      }
+      totalMatches+=sectionMatches;
+    }
+    $('parameter-groups').classList.toggle('is-filtering',filtering);
+    const navHidden=filtering;
+    for(const b of document.querySelectorAll('#parameter-module-nav [data-module]'))b.setAttribute('aria-pressed',String(!navHidden&&b.dataset.module===activeModule));
+    $('param-empty').hidden=!filtering||totalMatches>0;
+    if(filtering&&totalMatches===0){
+      $('param-empty-text').textContent=q?'未找到匹配的参数':paramFilter==='modified'?'当前没有已修改的参数':'当前没有已锁定的参数';
+    }
+  }
+  $('param-search').addEventListener('input',e=>{paramSearch=e.target.value;$('param-search-clear').hidden=!paramSearch;applyParameterFilters();});
+  $('param-search-clear').addEventListener('click',()=>{paramSearch='';$('param-search').value='';$('param-search-clear').hidden=true;applyParameterFilters();$('param-search').focus();});
+  for(const btn of document.querySelectorAll('[data-density]'))btn.addEventListener('click',()=>{
+    paramDensity=btn.dataset.density;
+    for(const b of document.querySelectorAll('[data-density]'))b.setAttribute('aria-pressed',String(b===btn));
+    applyParameterFilters();
+  });
+  for(const btn of document.querySelectorAll('[data-filter]'))btn.addEventListener('click',()=>{
+    paramFilter=btn.dataset.filter;
+    for(const b of document.querySelectorAll('[data-filter]'))b.setAttribute('aria-pressed',String(b===btn));
+    applyParameterFilters();
+  });
+  $('param-clear-filters').addEventListener('click',()=>{
+    paramSearch='';$('param-search').value='';$('param-search-clear').hidden=true;paramFilter='all';
+    for(const b of document.querySelectorAll('[data-filter]'))b.setAttribute('aria-pressed',String(b.dataset.filter==='all'));
+    applyParameterFilters();
+  });
+  syncLocks();
   function archiveRound(reason){
     const record=journal.finish(reason,performance.now(),undefined,parameterLocks.toJSON(),displaySettings());if(!record)return;
     record.roundNumber=++lastRoundNumber;completedRounds.push(record);historyVersion++;historyPage=0;
@@ -330,7 +555,7 @@
       const family=m.data.observation?.rootBirth===observedBirth?m.data.observation:null;
       if(family){if(!family.cells.some(c=>c.id===selected))selected=family.cells[0]?.id||0;}
       else if(previous&&next&&previous.birth!==next.birth)selected=0;
-      snapshot=data;if(snapshot.revision!==lastRevision){lastRevision=snapshot.revision;selected=0;observedBirth=0;adaptive.reset(performance.now());}
+      snapshot=data;if(snapshot.revision!==lastRevision){lastRevision=snapshot.revision;selected=0;observedBirth=0;adaptive.reset(performance.now());if(!preserveBaselineNext||!baselineSettings)baselineSettings={...snapshot.settings};preserveBaselineNext=false;}
       autoRandom.observe(snapshot,performance.now());
       if(!setupBusy){if(journal.active&&journal.epoch!==snapshot.revision+':'+snapshot.seed)archiveRound('external-reset');if(!journal.active)journal.begin(snapshot,performance.now(),undefined,parameterLocks.toJSON(),displaySettings());journal.observe(snapshot,performance.now(),!document.hidden&&!stroke);}
       performanceContext();
@@ -374,14 +599,15 @@
     for(const b of document.querySelectorAll('[data-scene]')){const active=b.dataset.scene===s.scene;b.classList.toggle('active',active);b.setAttribute('aria-pressed',active);}
     const nextSettings=JSON.stringify(s.settings);if(nextSettings!==settingsKey){settingsKey=nextSettings;
       for(const [name,,,,,,suffix] of controls){if(document.activeElement!==$(name)&&!$(name).dataset.touchEditing)$(name).value=s.settings[name];$(name+'-out').textContent=Number($(name).value)+suffix;syncParameterInput(name);}
+      $('tumor-morphology').value=s.settings.tumorMorphology;$('branch-sliders').hidden=!s.settings.tumorMorphology;
+      $('networkAdhesion').disabled=s.settings.tumorMorphology!==2;
+      $('branching').disabled=s.settings.tumorMorphology!==2;
+      syncParameterInput('networkAdhesion');syncParameterInput('branching');
+      syncParameterMeta();applyParameterFilters();
     }
-    if(document.activeElement!==$('speed')&&!$('speed').dataset.touchEditing)$('speed').value=s.speed;$('speed-out').textContent=s.speed+'×';
+    if(document.activeElement!==$('speed')&&!$('speed').dataset.touchEditing)$('speed').value=s.speed;$('speed-out').textContent=s.speed+'×';paintSliderFill($('speed'));
     $('boundary').value=s.boundary;
     if(s.normalSupport){const n=s.normalSupport;$('normal-support-status').textContent=`正常保留 ${Math.round(n.retained*100)}%（${n.living}/${n.reference}） · 供给／清除 ${Math.round(n.factor*100)}%`+(n.reference?'':' · 尚未建立正常细胞基准');}
-    $('tumor-morphology').value=s.settings.tumorMorphology;$('branch-sliders').hidden=!s.settings.tumorMorphology;
-    $('networkAdhesion').disabled=s.settings.tumorMorphology!==2;
-    $('branching').disabled=s.settings.tumorMorphology!==2;
-    syncParameterInput('networkAdhesion');syncParameterInput('branching');
     $('network-status').textContent=s.settings.tumorMorphology===2?`当前稳定接触 ${s.cells.reduce((n,m)=>n+(m.networkDegree||0),0)/2} 对；各细胞保持独立胞体。`:'示例会重新播种一片肿瘤细胞，观察突起逐渐形成与连接。';
     $('seed-status').textContent=`当前 ${s.cells.length} 颗 · 按局部空间尝试加入`;
     if(force||panelVisible('statistics-panel')){
@@ -632,12 +858,17 @@
     historyChart.update(snapshot,recordingScale);
   }
   const hints={move:'拖动时暂停 · 邻居让位 · 松手恢复',seed:'单击加入一颗 · 可尝试挤入已有细胞区域',signal:'单击瞬释 · 长按连释 · 双击建源',wall:'在空白处拖动画墙',remove:'擦除细胞、场源与障碍 · 重置局部环境',inspect:'点击细胞查看状态与局部环境'};
+  const toolPopoverTitles={seed:'新增细胞选项',signal:'化学信号与场源',remove:'擦除笔刷',wall:'障碍工具'};
   function setTool(value){
     signalGesture.cancel();
     if(stroke&&!stroke.ending)void endStroke();
+    const hasOptions=['seed','signal','remove','wall'].includes(value);
     tool=value;canvas.title='';if(tool!=='inspect')$('field-probe').hidden=true;for(const b of document.querySelectorAll('[data-tool]')){const on=b.dataset.tool===tool;b.classList.toggle('selected',on);b.setAttribute('aria-pressed',on);}
     $('tool-hint').textContent=hints[tool];
-    $('seed-options').hidden=tool!=='seed';$('signal-options').hidden=tool!=='signal';$('wall-options').hidden=tool!=='wall';$('eraser-options').hidden=tool!=='remove';probeDirty=true;
+    $('seed-options').hidden=tool!=='seed';$('signal-options').hidden=tool!=='signal';$('wall-options').hidden=tool!=='wall';$('eraser-options').hidden=tool!=='remove';
+    $('dock-popover').hidden=!hasOptions;if(hasOptions)$('dock-popover-title').textContent=toolPopoverTitles[tool];
+    $('arena-dock')?.classList.toggle('has-popover',hasOptions);
+    probeDirty=true;
     canvas.style.cursor=tool==='move'?'grab':tool==='inspect'?'pointer':'crosshair';
   }
   function point(e){const r=canvas.getBoundingClientRect(),[x,y]=CellLabFullscreen.coordinates(r,e.clientX,e.clientY);return [Math.max(0,Math.min(snapshot.width-1,Math.floor(x*snapshot.width))),Math.max(0,Math.min(snapshot.height-1,Math.floor(y*snapshot.height)))];}
@@ -722,13 +953,21 @@
   });
   canvas.addEventListener('dblclick',e=>{if(tool==='signal')e.preventDefault();});
   canvas.addEventListener('contextmenu',e=>{if(tool==='signal')e.preventDefault();});
-  $('eraser-radius').addEventListener('input',()=>{$('eraser-radius-out').textContent=$('eraser-radius').value;probeDirty=true;});
-  document.querySelectorAll('[data-tool]').forEach(b=>b.addEventListener('click',()=>setTool(b.dataset.tool)));
+  $('eraser-radius').addEventListener('input',()=>{$('eraser-radius-out').textContent=$('eraser-radius').value;paintSliderFill($('eraser-radius'));probeDirty=true;});
+  paintSliderFill($('eraser-radius'));paintSliderFill($('source-radius'));paintSliderFill($('speed'));
+  document.querySelectorAll('[data-tool]').forEach(b=>b.addEventListener('click',()=>{
+    const next=b.dataset.tool;
+    if(next===tool&&['seed','signal','remove','wall'].includes(next)){
+      const hidden=!$('dock-popover').hidden;$('dock-popover').hidden=hidden;$('arena-dock')?.classList.toggle('has-popover',!hidden);return;
+    }
+    setTool(next);
+  }));
+  $('dock-popover-close').addEventListener('click',()=>{$('dock-popover').hidden=true;$('arena-dock')?.classList.remove('has-popover');});
   function gridPreview(forScene){
     const width=Number($('world-size').value),height=Number($('world-size').selectedOptions[0]?.dataset.height)||width*.75,refine=$('refinement');
     const maze=(typeof forScene==='string'?forScene:snapshot?.scene)==='maze',wanted=Number(refine.value),bounds=CellLabRounds.refinementBounds(width,height,maze);
     refine.min=bounds.min;refine.max=bounds.max;refine.step=bounds.step;refine.value=CellLabRounds.snapRefinement(width,height,wanted,maze);
-    const r=gridRefinement(maze),label=Number(r.toFixed(3));$('refinement-out').textContent=label+'×';refine.setAttribute('aria-valuetext',label+'×');
+    const r=gridRefinement(maze),label=Number(r.toFixed(3));$('refinement-out').textContent=label+'×';refine.setAttribute('aria-valuetext',label+'×');paintSliderFill(refine);
     $('grid-preview').textContent=`应用后：${Math.round(width*r)} × ${Math.round(height*r)} 真实格点（${width} × ${height} 区域，${label}× 精细度）`;
     if(!setupBusy)$('apply-grid').textContent=canCoarsen()?'降低精细度 · 保留进度':'应用区域与精细度 · 重新开始';
   }
@@ -739,6 +978,8 @@
     if(setupBusy)return;
     setupBusy++;autoRandom.suspend(performance.now());try{
     await endStroke();panGesture=null;
+    preserveBaselineNext=!!(preserve&&!preset&&!shuffle&&(!snapshot||scene===snapshot.scene));
+    $('modes-feedback').hidden=true;
     if(snapshot){await rpc('playing',{value:false});journal.observe(snapshot,performance.now(),false);}
     const priorScene=snapshot?.scene,lockedSettings=shuffle?parameterLocks.pick(snapshot?.settings||{}):{};
     if(preset&&scene==='maze'&&Number($('world-size').value)<384){$('world-size').value='384';if(Number($('refinement').value)>2)$('refinement').value='2';gridPreview();}
@@ -758,11 +999,11 @@
     if(preset||shuffle||scene==='empty'){signalLayers.clear();$('field-view').value=tumorPreset?'adversity':'none';if(tumorPreset||scene==='maze')signalLayers.add('trail');if(scene==='maze'){$('edge-activity').checked=true;$('immune-activity').checked=true;$('show-tracks').checked=true;$('track-duration').value='1200';syncTracks();view.x=0;view.y=0;$('zoom').value='100';$('view-fit').value='contain';}updateOverlayButtons();dirty=true;await rpc('speed',{value:tumorPreset||scene==='network'?3:1});await rpc('playing',{value:scene!=='empty'});}
     else if(scene==='stress'||scene==='surveillance'){$('field-view').value='adversity';dirty=true;}
     if(scene==='empty'){view.x=0;view.y=0;$('zoom').value='100';$('seed-kind').value='1';setTool('seed');if(mobileUI.isMobile)mobileUI.focus('mobile-tools');dirty=true;}
-    }finally{setupBusy--;gridPreview();autoRandom.reset(performance.now());autoRandom.observe(snapshot,performance.now());renderAutoNotice();if(snapshot&&!journal.active)journal.begin(snapshot,performance.now(),undefined,parameterLocks.toJSON(),displaySettings());}
+    }finally{setupBusy--;gridPreview();syncParameterMeta();applyParameterFilters();autoRandom.reset(performance.now());autoRandom.observe(snapshot,performance.now());renderAutoNotice();if(snapshot&&!journal.active)journal.begin(snapshot,performance.now(),undefined,parameterLocks.toJSON(),displaySettings());}
   }
-  function syncTracks(){trajectories.configure($('show-tracks').checked,Number($('track-duration').value));$('track-duration-out').textContent=$('track-duration').value+' MCS';if(snapshot)trajectories.sample(snapshot);dirty=true;}
+  function syncTracks(){trajectories.configure($('show-tracks').checked,Number($('track-duration').value));$('track-duration-out').textContent=$('track-duration').value+' MCS';paintSliderFill($('track-duration'));if(snapshot)trajectories.sample(snapshot);dirty=true;}
   $('show-tracks').addEventListener('change',syncTracks);$('track-duration').addEventListener('input',syncTracks);
-  $('source-radius').addEventListener('input',()=>{signalGesture.cancel();$('source-radius-out').textContent=$('source-radius').value;});
+  $('source-radius').addEventListener('input',()=>{signalGesture.cancel();$('source-radius-out').textContent=$('source-radius').value;paintSliderFill($('source-radius'));});
   $('signal-kind').addEventListener('change',()=>signalGesture.cancel());
   for(const [id,erase]of [['source-place',false],['source-erase',true]])$(id).addEventListener('click',()=>{signalGesture.cancel();eraseSource=erase;for(const [key,on]of [['source-place',!erase],['source-erase',erase]]){$(key).classList.toggle('selected',on);$(key).setAttribute('aria-pressed',on);}});
   document.querySelectorAll('[data-scene]').forEach(b=>b.addEventListener('click',()=>start(b.dataset.scene,{preset:true}).catch(fail)));
@@ -778,7 +1019,7 @@
   $('zoom').addEventListener('change',()=>{view.x=0;view.y=0;dirty=true;});
   $('view-fit').addEventListener('change',()=>{view.x=0;view.y=0;dirty=true;});
   $('render-resolution').addEventListener('change',()=>{performanceContext();dirty=true;forceFrame=true;});
-  $('tumor-morphology').addEventListener('change',e=>rpc('set',{name:'tumorMorphology',value:Number(e.target.value)}).then(()=>toast('肿瘤形态偏好已更新，胞体将逐步重塑')).catch(fail));
+  $('tumor-morphology').addEventListener('change',e=>rpc('set',{name:'tumorMorphology',value:Number(e.target.value)}).then(()=>{flashParameterRow('tumorMorphology');syncParameterMeta();toast('肿瘤形态偏好已更新，胞体将逐步重塑');}).catch(fail));
   $('network-demo').addEventListener('click',()=>start('network',{preset:true}).catch(fail));
   let arenaFullscreen=false,fullscreenHadNative=false,fullscreenFocus=null;
   function fullscreenLayout(value){
@@ -800,7 +1041,7 @@
   document.addEventListener('fullscreenchange',()=>{if(document.fullscreenElement)fullscreenHadNative=true;else if(fullscreenHadNative){fullscreenLayout(false);fullscreenHadNative=false;fullscreenFocus?.focus({preventScroll:true});}});
   $('reset').addEventListener('click',()=>start(undefined,{preserve:true}).catch(fail));$('shuffle').addEventListener('click',()=>start(undefined,{shuffle:true}).catch(fail));
   $('play').addEventListener('click',()=>rpc('playing',{value:!snapshot?.playing}).catch(fail));
-  $('speed').addEventListener('input',e=>{$('speed-out').textContent=e.target.value+'×';rpc('speed',{value:Number(e.target.value)}).catch(fail);});
+  $('speed').addEventListener('input',e=>{$('speed-out').textContent=e.target.value+'×';paintSliderFill($('speed'));rpc('speed',{value:Number(e.target.value)}).catch(fail);});
   $('sprinkle').addEventListener('click',async()=>{
     const count=$('seed-count').valueAsNumber,button=$('sprinkle');
     if(!Number.isSafeInteger(count)||count<1){toast('请输入正整数数量');$('seed-count').focus();return;}
@@ -813,8 +1054,18 @@
   document.querySelectorAll('[data-layer]').forEach(button=>button.addEventListener('click',()=>{const key=button.dataset.layer;if(key==='adversity')$('field-view').value=$('field-view').value==='adversity'?'none':'adversity';else if(signalLayers.has(key))signalLayers.delete(key);else signalLayers.add(key);updateOverlayButtons();dirty=true;}));
   $('clear-overlays').addEventListener('click',()=>{signalLayers.clear();$('field-view').value='none';updateOverlayButtons();dirty=true;});
   const sections=[...document.querySelectorAll('aside details.section')];
-  const mobileUI=CellLabMobile.mount();
+  const mobileUI=CellLabMobile.mount({onModule:id=>{
+    activeModule=id;
+    if(paramSearch||paramFilter!=='all'){
+      paramSearch='';$('param-search').value='';$('param-search-clear').hidden=true;
+      paramFilter='all';for(const b of document.querySelectorAll('[data-filter]'))b.setAttribute('aria-pressed',String(b.dataset.filter==='all'));
+    }
+    applyParameterFilters();
+  }});
   const statisticsUI=CellLabStatistics.mount(mobileUI,()=>{dirty=true;});
+  $('settings-toggle').addEventListener('click',()=>{statisticsUI.set(false);mobileUI.toggleSystem();});
+  $('system-back').addEventListener('click',()=>{statisticsUI.set(false);mobileUI.focus(mobileUI.lastPanel||'parameter-groups');});
+  $('open-system-from-display').addEventListener('click',()=>{statisticsUI.set(false);mobileUI.focus('system-panel');});
   $('performance-mode').value=adaptive.mode;
   $('performance-mode').addEventListener('change',()=>{
     adaptive.setMode($('performance-mode').value,performance.now());applyPerformance();performanceContext();
@@ -827,7 +1078,13 @@
   document.querySelectorAll('[data-panel]').forEach(button=>button.addEventListener('click',()=>{statisticsUI.set(false);mobileUI.focus(button.dataset.panel);}));
   $('compute-backend').addEventListener('change',()=>rpc('backend',{mode:$('compute-backend').value}).catch(fail));
   const modes={wander:{alignment:0,cohesion:0,repulsion:1.2,noise:1.2,normalMotility:.9},cluster:{alignment:.4,cohesion:2.6,repulsion:.3,noise:.4,normalMotility:.45},flock:{alignment:2.7,cohesion:1.1,repulsion:.5,noise:.25,normalMotility:1}};
-  document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',async()=>{for(const [name,value] of Object.entries(modes[b.dataset.mode]))await rpc('set',{name,value});toast('局部规则已更新；变化会逐步形成');}));
+  const modeParamNames={alignment:'方向协同',cohesion:'凝聚倾向',repulsion:'接触转向',noise:'方向随机性',normalMotility:'正常运动'};
+  document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',async()=>{
+    const entries=Object.entries(modes[b.dataset.mode]);
+    for(const [name,value] of entries){await rpc('set',{name,value});flashParameterRow(name);}
+    $('modes-feedback').textContent=`已更新 ${entries.length} 项跨组参数：${entries.map(([name])=>modeParamNames[name]).join('、')}`;
+    $('modes-feedback').hidden=false;syncParameterMeta();toast('局部规则已更新；变化会逐步形成');
+  }));
   function download(url,name){const a=document.createElement('a');a.href=url;a.download=name;a.click();}
   let recordUnavailable=false;
   function refreshRecordingOptions(){
@@ -871,6 +1128,7 @@
   async function importData(data,options={}){
     setupBusy++;autoRandom.suspend(performance.now());try{
     await endStroke();
+    preserveBaselineNext=false;$('modes-feedback').hidden=true;
     const profile=CellLabExperiment.parse(data);if(snapshot){await rpc('playing',{value:false});journal.observe(snapshot,performance.now(),false);}await rpc('import',{data,kernel:options.kernel,computeMode:options.computeMode});archiveRound(options.reason||'import');
     const config=profile.config,select=$('world-size');let option=[...select.options].find(o=>o.value===String(config.worldWidth));if(!option){option=new Option('',String(config.worldWidth));select.append(option);}option.textContent=`${config.worldWidth} × ${config.worldHeight}`;option.dataset.height=config.worldHeight;select.value=String(config.worldWidth);$('refinement').min=.375;$('refinement').max=4;$('refinement').step='any';$('refinement').value=String(config.refinement);gridPreview(config.scene);
     const d=profile.display;if(d.parameterLocks){parameterLocks.restore(d.parameterLocks);persistLocks();}if(d.cellColors)applyColors(d.cellColors);if(d.edgeFade!==undefined){$('body-feather').value=d.edgeFade;syncAppearance();}if(d.fieldView!==undefined)$('field-view').value=d.fieldView;if(d.signalLayers){signalLayers.clear();for(const key of d.signalLayers)signalLayers.add(key);}Object.assign(opacity,d.opacity||{});
@@ -882,7 +1140,7 @@
     if(d.trackDuration!==undefined)$('track-duration').value=d.trackDuration;syncTracks();
     if(d.zoom)$('zoom').value=d.zoom;if(d.fit)$('view-fit').value=d.fit;if(d.renderResolution)$('render-resolution').value=d.renderResolution;
     view.x=0;view.y=0;selected=0;observedBirth=0;hover=null;probeDirty=true;syncOpacity();updateOverlayButtons();setTool(config.scene==='empty'?'seed':'move');dirty=true;if(profile.warnings.length)toast(profile.warnings.join(' '));return profile;
-    }finally{setupBusy--;gridPreview();autoRandom.reset(performance.now());autoRandom.observe(snapshot,performance.now());renderAutoNotice();if(snapshot&&!journal.active)journal.begin(snapshot,performance.now(),undefined,parameterLocks.toJSON(),displaySettings(),options.replayOf||null);}
+    }finally{setupBusy--;gridPreview();syncParameterMeta();applyParameterFilters();autoRandom.reset(performance.now());autoRandom.observe(snapshot,performance.now());renderAutoNotice();if(snapshot&&!journal.active)journal.begin(snapshot,performance.now(),undefined,parameterLocks.toJSON(),displaySettings(),options.replayOf||null);}
   }
   $('import-data').addEventListener('click',()=>$('import-file').click());
   $('import-file').addEventListener('change',async()=>{

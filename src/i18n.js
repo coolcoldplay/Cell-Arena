@@ -748,7 +748,11 @@ Artistoo 作者为 Johannes Textor 与 Inge Wortel，使用 MIT 许可；固定�
     [/^当前稳定接触 ([\d.]+) 对；各细胞保持独立胞体。$/,(_,n)=>`${n} stable contacts; cell bodies remain separate.`],
     [/^视频已导出 · (\d+) 秒 · ([\d.]+) MB$/,(_,s,mb)=>`Video saved · ${s} s · ${mb} MB`],
     [/^视频已导出 · (MP4|WebM) · (\d+) × (\d+) · (\d+) 秒 · ([\d.]+) MB$/,(_,format,w,h,s,mb)=>`Video saved · ${format} · ${w} × ${h} · ${s} s · ${mb} MB`],
-    [/^正常、癌前、肿瘤和免疫细胞数量：从 0 到 (\d+) MCS 的完整过程$/,(_,t)=>`Normal, precancerous, tumor and immune populations from 0 to ${t} MCS`]
+    [/^正常、癌前、肿瘤和免疫细胞数量：从 0 到 (\d+) MCS 的完整过程$/,(_,t)=>`Normal, precancerous, tumor and immune populations from 0 to ${t} MCS`],
+    [/^查看(.+)说明$/,(_,name)=>`Show ${translate(name)} details`],
+    [/^恢复(.+)默认$/,(_,name)=>`Reset ${translate(name)} to default`],
+    [/^已恢复 (\d+) 项参数默认值$/,(_,n)=>`Reset ${n} parameters to defaults`],
+    [/^已更新 (\d+) 项跨组参数：(.+)$/,(_,n,list)=>`Updated ${n} cross-group parameters: ${list.split('、').map(s=>translate(s.trim())).join(', ')}`]
   ];
   add(`
 免疫巡逻统计|Immune patrol statistics
@@ -1151,6 +1155,95 @@ S 期缺氧、储备不足或高酸增加 DNA 损伤。依据：Foskolou 2017；
 选中细胞的识别关系|Selected-cell recognition links
 红线深浅表示当前非自身抗原呈递强度，不保证识别匹配|Outline intensity shows current non-self presentation, not receptor matching
 抗原红线：浅 → 深，呈递弱 → 强。追踪后：✓ 已识别 · ≈ 接触扫描 · × 不匹配 · ! 受限。|Antigen outline: pale → dark, weak → strong presentation. Track: ✓ recognized · ≈ scanning · × mismatch · ! limited.
+`);
+  add(`
+画布交互工具|Canvas interaction tools
+工具选项|Tool options
+收起选项|Collapse options
+新增细胞选项|Add cell options
+化学信号与场源|Signals & field sources
+擦除笔刷|Eraser brush
+障碍工具|Barrier tool
+实验与系统设置|Experiment & system settings
+返回|Back
+物理区域、格点精细度与录像设置 →|Culture area, grid detail & recording settings →
+图层 / 标记 / 配色 / 视图|Overlays / markings / colors / view
+场与信号叠加|Fields & signal overlays
+热图 · 趋化因子|Heatmap · chemotactic signals
+细胞标记与轨迹|Cell markings & tracks
+胞核 · 轮廓 · Act|Nuclei · outlines · Act
+画布视图与分辨率|Canvas view & resolution
+适配 · 缩放 · 全屏|Fit · zoom · fullscreen
+培养空间与物理格点|Culture area & physical lattice
+区域 · 精细度 · 边界|Size · detail · boundary
+会话与自动换局|Session & auto restart
+六组演化参数|Six model parameter groups
+搜索参数或机制…|Search parameters or mechanisms…
+清除搜索|Clear search
+参数视图|Parameter view
+精简|Core
+完整|Full
+仅显示高频核心参数|Show core parameters only
+显示全部模型参数|Show all model parameters
+参数筛选|Parameter filter
+全部|All
+已修改|Modified
+已锁定|Locked
+恢复默认|Reset defaults
+将所有已改动参数恢复为当前场景默认值|Reset all modified parameters to current scenario defaults
+锁定本组|Lock group
+解锁本组|Unlock group
+复位本组|Reset group
+复位此小节|Reset section
+没有匹配的参数|No matching parameters
+未找到匹配的参数|No matching parameters found
+当前没有已修改的参数|No modified parameters
+当前没有已锁定的参数|No locked parameters
+清除筛选|Clear filters
+补给 / 信号 / 趋化|Supply / signals / chemotaxis
+补给与代谢|Supply & metabolism
+化学信号与趋化|Signals & chemotaxis
+血管|Vessels
+血管与灌注|Vessels & perfusion
+诱导 / 结构 / 通行 / 修复|Induction / structure / trafficking / repair
+持续缺氧可在当地启动内皮细胞团，随后分裂、成腔并扩张；深绿内皮交换功能较好，浅绿较差。虚线标示管腔，中心百分比是灌注能力。|Sustained hypoxia can initiate a local endothelial cluster, followed by division, lumen formation and expansion. Dark green indicates better endothelial exchange; pale green indicates poorer function. Dashed lines mark lumens; percentages show perfusion.
+结构与灌注|Structure & perfusion
+血管生成与诱导|Angiogenesis & induction
+跨内皮通行与播散|Trafficking & dissemination
+内皮稳态与损伤|Endothelial maintenance & injury
+正常与癌变|Normal & onset
+正常组织与癌变|Normal tissue & oncogenesis
+维持 / 炎性促癌 / 起始|Maintenance / inflammation / initiation
+癌变发生链|Oncogenesis pathway
+组织维持与运动|Tissue maintenance & motility
+生长 / 形态 / 逃逸 / 干性|Growth / shape / escape / stemness
+生长、凋亡与抗原|Growth, apoptosis & antigen
+形态与分枝成网|Morphology & networks
+梭形 · 分枝 · 接触网|Spindle · branching · networks
+突变与免疫逃逸|Mutation & immune escape
+细胞周期与代价|Cell cycle & trait cost
+干性与分化|Stemness & differentiation
+巡逻 / 识别 / 扩增 / 抑制|Patrol / recognition / expansion / suppression
+巡逻与杀伤|Patrol & killing
+抗原识别与学习|Antigen recognition & learning
+扩增、IL-2 与耗竭|Expansion, IL-2 & exhaustion
+损伤调控与免疫抑制|Injury regulation & suppression
+力学与周期|Mechanics
+通用力学与周期底座|Shared mechanics & cycles
+储备 / 修复 / CPM 力学|Reserves / repair / CPM physics
+全局周期与营养储备|Global cycle & nutrient reserves
+集体运动与基础力学|Collective motion & base mechanics
+需重开|Restart
+仅新细胞|New cells
+仅新建|New only
+机制说明|Mechanism details
+恢复当前场景默认值|Reset to current scenario default
+点击直接输入数值|Click to enter value
+方向协同|Alignment
+凝聚倾向|Cohesion
+接触转向|Repulsion
+方向随机性|Random noise
+正常运动|Normal motility
 `);
   function mount(control){
     let language='zh';try{if(localStorage.getItem('cell-arena-language')==='en')language='en';}catch{}

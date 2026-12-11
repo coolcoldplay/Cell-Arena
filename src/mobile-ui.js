@@ -30,24 +30,31 @@
       if(gesture&&!gesture.horizontal)range.value=gesture.original;gesture=null;delete range.dataset.touchEditing;
     },true);
   }
-  function mount(){
+  function mount(options={}){
     const $=id=>document.getElementById(id),query=matchMedia('(max-width:850px)'),workspace=document.querySelector('.workspace');
     const moves=[
       [document.querySelector('.scenes'),$('mobile-scenes-host')],
       [$('reset'),$('mobile-session-actions')],[$('shuffle'),$('mobile-session-actions')],
       [document.querySelector('.quick-tools'),$('mobile-tools-host')]
     ].map(([node,host])=>{const anchor=document.createComment('desktop control position');node.before(anchor);return{node,host,anchor};});
-    let expanded=false,activePanel='parameter-groups';
-    const panels=['display-panel','parameter-groups','statistics-panel','cell-inspector'];
+    let expanded=false,activePanel='parameter-groups',lastRegularPanel='parameter-groups';
+    const panels=['display-panel','parameter-groups','statistics-panel','cell-inspector','system-panel'];
     for(const range of document.querySelectorAll('input[type=range]'))protectRange(range);
     function expand(value){
       expanded=!!value&&query.matches;document.body.classList.toggle('panel-expanded',expanded);
       $('mobile-expand').setAttribute('aria-expanded',String(expanded));
       $('mobile-expand').textContent=expanded?'↓':'↑';$('mobile-expand').title=expanded?'返回画布':'展开面板';$('mobile-expand').setAttribute('aria-label',$('mobile-expand').title);
     }
-    function selectTab(id){if(!panels.includes(id))return;activePanel=id;for(const panel of panels)$(panel).hidden=panel!==id;for(const button of document.querySelectorAll('[data-panel]'))button.setAttribute('aria-pressed',String(button.dataset.panel===id));}
+    function selectTab(id){
+      if(!panels.includes(id))return;
+      activePanel=id;
+      if(id!=='system-panel')lastRegularPanel=id;
+      for(const panel of panels)$(panel).hidden=panel!==id;
+      for(const button of document.querySelectorAll('[data-panel]'))button.setAttribute('aria-pressed',String(button.dataset.panel===id));
+      const settingsBtn=$('settings-toggle');if(settingsBtn)settingsBtn.setAttribute('aria-pressed',String(id==='system-panel'));
+    }
     function scrollTo(target){
-      requestAnimationFrame(()=>{const pane=$('sidebar-scroll'),offset=target.classList.contains('section')?$('parameter-module-nav').getBoundingClientRect().height:0;
+      requestAnimationFrame(()=>{const pane=$('sidebar-scroll'),sticky=target.classList.contains('section')?document.querySelector('.param-sticky-bar'):null,offset=sticky?sticky.getBoundingClientRect().height:0;
         pane.scrollTo({top:pane.scrollTop+target.getBoundingClientRect().top-pane.getBoundingClientRect().top-offset-5,behavior:'auto'});
       });
     }
@@ -55,11 +62,16 @@
       const target=$(id);if(!target)return;selectTab(id);if(target.tagName==='DETAILS'&&!target.open)target.open=true;
       if(query.matches)expand(id!=='mobile-tools');scrollTo(target);
     }
+    function toggleSystem(){
+      if(activePanel==='system-panel')focus(lastRegularPanel||'parameter-groups');
+      else focus('system-panel');
+    }
     function focusModule(id){
       if(id==='module-display'){focus('display-panel');return;}
       const target=$(id);if(!target)return;selectTab('parameter-groups');
       for(const section of document.querySelectorAll('#parameter-groups>details')){section.hidden=section.id!==id;section.open=true;}
       for(const button of document.querySelectorAll('[data-module]'))button.setAttribute('aria-pressed',String(button.dataset.module===id));
+      options.onModule?.(id);
       if(query.matches)expand(true);$('sidebar-scroll').scrollTop=0;
     }
     function fitKeyboard(){
@@ -74,7 +86,7 @@
     for(const button of document.querySelectorAll('[data-module]'))button.addEventListener('click',()=>focusModule(button.dataset.module));
     query.addEventListener('change',layout);window.visualViewport?.addEventListener('resize',fitKeyboard);
     layout();expand(false);
-    return {focus,focusModule,expand,get expanded(){return expanded;},get isMobile(){return query.matches;}};
+    return {focus,focusModule,toggleSystem,expand,get expanded(){return expanded;},get isMobile(){return query.matches;},get activePanel(){return activePanel;},get lastPanel(){return lastRegularPanel;}};
   }
   globalThis.CellLabMobile={mount};
 })();

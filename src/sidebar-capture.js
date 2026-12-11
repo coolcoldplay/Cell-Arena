@@ -30,11 +30,17 @@
       }
       flush();range.detach();
     }
+    function shape(r,radius){
+      ctx.beginPath();
+      if(radius>0&&ctx.roundRect)ctx.roundRect(r.left,r.top,r.width,r.height,radius);
+      else ctx.rect(r.left,r.top,r.width,r.height);
+    }
     function box(r,style){
-      if(visible(style.backgroundColor)){ctx.fillStyle=style.backgroundColor;ctx.fillRect(r.left,r.top,r.width,r.height);}
+      const radius=Math.min(r.width/2,r.height/2,parseFloat(style.borderTopLeftRadius)||0);
+      if(visible(style.backgroundColor)){ctx.fillStyle=style.backgroundColor;shape(r,radius);ctx.fill();}
       if(style.backgroundImage.startsWith('linear-gradient')){
         const colors=style.backgroundImage.match(/rgba?\([^)]+\)|#[\da-f]+/gi)||[];
-        if(colors.length>1){const gradient=ctx.createLinearGradient(r.left,0,r.right,0);colors.forEach((c,i)=>gradient.addColorStop(i/(colors.length-1),c));ctx.fillStyle=gradient;ctx.fillRect(r.left,r.top,r.width,r.height);}
+        if(colors.length>1){const gradient=ctx.createLinearGradient(r.left,0,r.right,0);colors.forEach((c,i)=>gradient.addColorStop(i/(colors.length-1),c));ctx.fillStyle=gradient;shape(r,radius);ctx.fill();}
       }
       for(const [side,x,y,w,h]of [['Top',r.left,r.top,r.width,parseFloat(style.borderTopWidth)],['Bottom',r.left,r.bottom-parseFloat(style.borderBottomWidth),r.width,parseFloat(style.borderBottomWidth)],['Left',r.left,r.top,parseFloat(style.borderLeftWidth),r.height],['Right',r.right-parseFloat(style.borderRightWidth),r.top,parseFloat(style.borderRightWidth),r.height]]){
         if(w>0&&h>0&&style['border'+side+'Style']!=='none'){ctx.fillStyle=style['border'+side+'Color'];ctx.fillRect(x,y,w,h);}
@@ -42,14 +48,15 @@
     }
     function control(el,r,style){
       if(el.type==='range'){
-        const tw=12,th=15,y=r.top+r.height/2,f=Math.max(0,Math.min(1,(Number(el.value)-(Number(el.min)||0))/((Number(el.max)||100)-(Number(el.min)||0)||1)));
-        ctx.fillStyle='#c7b58e';ctx.fillRect(r.left,y-3,r.width,6);ctx.strokeStyle='#a59475';ctx.strokeRect(r.left+.5,y-2.5,r.width-1,5);
-        for(let x=r.left+13;x<r.right;x+=15){ctx.fillStyle='#dcd0b7';ctx.fillRect(x,y-2,2,4);}
-        ctx.fillStyle='#80653f';ctx.fillRect(r.left+f*(r.width-tw),y-th/2,tw,th);ctx.strokeStyle='#55442c';ctx.strokeRect(r.left+f*(r.width-tw)+.5,y-th/2+.5,tw-1,th-1);return;
+        const radius=7,y=r.top+r.height/2,f=Math.max(0,Math.min(1,(Number(el.value)-(Number(el.min)||0))/((Number(el.max)||100)-(Number(el.min)||0)||1)));
+        const cx=r.left+radius+f*Math.max(0,r.width-radius*2);
+        ctx.fillStyle='#ded4c1';ctx.beginPath();if(ctx.roundRect)ctx.roundRect(r.left,y-2.5,r.width,5,2.5);else ctx.rect(r.left,y-2.5,r.width,5);ctx.fill();
+        ctx.fillStyle='#6c4d32';ctx.beginPath();if(ctx.roundRect)ctx.roundRect(r.left,y-2.5,Math.max(0,cx-r.left),5,2.5);else ctx.rect(r.left,y-2.5,Math.max(0,cx-r.left),5);ctx.fill();
+        ctx.beginPath();ctx.arc(cx,y,radius,0,Math.PI*2);ctx.fillStyle='#6c4d32';ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#faf7f0';ctx.stroke();return;
       }
       if(el.type==='checkbox'){
-        ctx.fillStyle=el.checked?'#74543a':'#f7f0e3';ctx.fillRect(r.left,r.top,r.width,r.height);ctx.strokeStyle='#a59475';ctx.strokeRect(r.left+.5,r.top+.5,r.width-1,r.height-1);
-        if(el.checked){ctx.strokeStyle='#fff8eb';ctx.lineWidth=1.6;ctx.beginPath();ctx.moveTo(r.left+r.width*.2,r.top+r.height*.5);ctx.lineTo(r.left+r.width*.43,r.top+r.height*.75);ctx.lineTo(r.left+r.width*.8,r.top+r.height*.25);ctx.stroke();}return;
+        ctx.fillStyle=el.checked?'#6c4d32':'#faf7f0';ctx.fillRect(r.left,r.top,r.width,r.height);ctx.strokeStyle='#c6b597';ctx.strokeRect(r.left+.5,r.top+.5,r.width-1,r.height-1);
+        if(el.checked){ctx.strokeStyle='#fffaf2';ctx.lineWidth=1.6;ctx.beginPath();ctx.moveTo(r.left+r.width*.2,r.top+r.height*.5);ctx.lineTo(r.left+r.width*.43,r.top+r.height*.75);ctx.lineTo(r.left+r.width*.8,r.top+r.height*.25);ctx.stroke();}return;
       }
       if(el.type==='color'){ctx.fillStyle=el.value;ctx.fillRect(r.left+3,r.top+3,r.width-6,r.height-6);return;}
       const left=r.left+parseFloat(style.paddingLeft)+parseFloat(style.borderLeftWidth),right=r.right-parseFloat(style.paddingRight)-(el.tagName==='SELECT'?16:2);
